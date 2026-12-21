@@ -1,6 +1,7 @@
 // Comment threads that persist between review rounds in a review file
 // (plan.md.review.json by default). Earlier comments, the agent's replies and
-// resolutions carry over to the next review; the plan itself stays clean.
+// resolutions carry over to the next review; the plan itself stays clean. The
+// reviewer's answers to the agent's questions are kept there too.
 
 import fs from 'node:fs';
 
@@ -35,7 +36,7 @@ export function loadReviewFile(file) {
   try {
     raw = fs.readFileSync(file, 'utf8');
   } catch (e) {
-    if (e.code === 'ENOENT') return { rounds: 0, threads: [] };
+    if (e.code === 'ENOENT') return { rounds: 0, threads: [], answers: {} };
     throw e;
   }
   const data = JSON.parse(raw);
@@ -60,14 +61,33 @@ export function loadReviewFile(file) {
           })),
       }))
       .filter((t) => t.messages.length),
+    answers: loadAnswers(data.answers),
   };
+}
+
+// Answers by question id: {question, value, other?}.
+function loadAnswers(raw) {
+  const out = {};
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
+  for (const [id, a] of Object.entries(raw)) {
+    if (!a || typeof a !== 'object') continue;
+    const ok = typeof a.value === 'string' || a.value === null
+      || (Array.isArray(a.value) && a.value.every((v) => typeof v === 'string'));
+    if (!ok) continue;
+    out[id] = {
+      question: String(a.question ?? ''),
+      value: a.value,
+      ...(typeof a.other === 'string' ? { other: a.other } : {}),
+    };
+  }
+  return out;
 }
 
 /**
  * Write the review file. Threads reviewed this round carry start/end offsets
  * into `text`; their quote, line and context are refreshed from it.
  */
-export function saveReviewFile(file, { name, rounds, threads, text }) {
+export function saveReviewFile(file, { name, rounds, threads, text, answers = {} }) {
   const data = {
     version: 1,
     about: `Comment threads from plan-review for ${name}. To answer open threads, pass a JSON file ` +
@@ -101,6 +121,7 @@ export function saveReviewFile(file, { name, rounds, threads, text }) {
           })),
         };
       }),
+    ...(Object.keys(answers).length ? { answers } : {}),
   };
   fs.writeFileSync(file, JSON.stringify(data, null, 2) + '\n');
 }

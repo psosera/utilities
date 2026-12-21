@@ -146,8 +146,15 @@ svg { fill: currentColor; }
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.sub { color: var(--muted); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.sub .dot { margin: 0 6px; }
+.sub { display: flex; overflow: hidden; color: var(--muted); font-size: 13px; white-space: nowrap; }
+/* A long path gives way to the counts after it. */
+.sub > * { flex: none; }
+#filename, #stats { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+#filename { flex: 0 1 auto; }
+.sub .dot, .sub .sep { margin: 0 6px; }
+.q-jump { padding: 0; border: 0; background: none; color: inherit; font-size: inherit; cursor: pointer; }
+.q-jump:hover { text-decoration: underline; }
+.q-jump.todo { color: var(--accent); font-weight: 500; }
 
 .tools { position: relative; display: flex; align-items: center; gap: 2px; flex: none; }
 .icon-btn {
@@ -244,6 +251,8 @@ svg { fill: currentColor; }
 .btn.outline:hover, .btn.text:hover { background: var(--hover); }
 .btn.text { background: transparent; color: var(--accent); padding: 0 12px; }
 .btn:disabled { opacity: .5; cursor: default; box-shadow: none; }
+/* Still clickable: pressing it points the reviewer at the unanswered questions. */
+.btn.primary.blocked, .btn.primary.blocked:hover { opacity: .5; background: var(--primary); box-shadow: none; }
 
 /* ---------------------------------------------------------------- canvas */
 
@@ -390,6 +399,70 @@ main { grid-area: main; position: relative; overflow: auto; overscroll-behavior:
 .cm { background: var(--cm); }
 .cm.on { background: var(--cm-on); }
 .ins.cm { background: linear-gradient(var(--cm), var(--cm)), var(--ins-bg); }
+
+/* -------------------------------------------------------------- questions */
+
+.has-q .doc { min-height: 0; }
+.questions { margin-top: 40px; padding-top: 24px; border-top: 1px solid var(--line); font: 14px/1.45 var(--ui); }
+.questions h2 { margin: 0 0 4px; font-size: 18px; font-weight: 500; }
+.q-intro { margin: 0 0 16px; color: var(--muted); }
+.q {
+  margin-bottom: 12px;
+  padding: 14px 16px 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  transition: border-color .15s, box-shadow .15s;
+}
+.q.missing { border-color: var(--del); box-shadow: inset 3px 0 0 var(--del); }
+.q-head { display: flex; align-items: flex-start; gap: 12px; }
+.q-title { flex: 1; min-width: 0; font-size: 15px; font-weight: 500; overflow-wrap: anywhere; }
+.q-tag {
+  flex: none;
+  margin-top: 1px;
+  padding: 1px 10px;
+  border-radius: 10px;
+  background: var(--hover);
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+}
+.q-tag.req { background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); }
+.q-tag.done { background: var(--ins-bg); color: var(--ins); }
+.q-tag.done::before { content: "\2713\00a0"; }
+.q-desc { margin-top: 4px; color: var(--text-2); white-space: pre-line; overflow-wrap: anywhere; }
+.q-opts { display: flex; flex-direction: column; gap: 2px; margin: 8px -8px 0; }
+.opt { display: flex; align-items: flex-start; gap: 12px; padding: 8px; border-radius: 8px; cursor: pointer; }
+.opt:hover { background: var(--hover); }
+.opt:has(input:checked) { background: color-mix(in srgb, var(--accent) 10%, transparent); }
+.opt input { flex: none; width: 18px; height: 18px; margin: 1px 0 0; accent-color: var(--accent); cursor: pointer; }
+.opt-text { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; min-width: 0; overflow-wrap: anywhere; }
+.opt-label { font-weight: 500; }
+.opt-desc { flex-basis: 100%; color: var(--muted); font-size: 13px; white-space: pre-line; }
+.q-rec { padding: 0 8px; border-radius: 10px; background: var(--ins-bg); color: var(--ins); font-size: 11px; font-weight: 500; }
+.q-input {
+  display: block;
+  width: 100%;
+  min-height: 40px;
+  max-height: 300px;
+  margin-top: 10px;
+  padding: 9px 12px;
+  border: 1px solid var(--muted);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  resize: none;
+  outline: none;
+}
+.q-input:focus { border: 2px solid var(--accent); padding: 8px 11px; }
+.q-input:disabled, .opt:has(input:disabled) { opacity: .6; cursor: default; }
+.q.missing > .q-input:not(:focus) { border-color: var(--del); }
+.other-text { width: calc(100% - 38px); margin: 2px 0 6px 38px; }
+.q-foot { display: flex; align-items: center; justify-content: flex-end; gap: 8px; min-height: 8px; }
+.q-foot .q-msg { margin: 0 auto 0 0; }
+.q-msg { display: none; margin-top: 8px; color: var(--del); font-size: 13px; }
+.q.missing .q-msg { display: block; }
+.q-clear.btn { height: 32px; margin: 4px -8px 0 0; padding: 0 12px; font-size: 13px; }
 
 /* --------------------------------------------------------------- comments */
 
@@ -633,6 +706,7 @@ dialog textarea:focus { border: 2px solid var(--accent); padding: 9px 11px; }
   .titles h1 { font-size: 16px; }
   .sub { font-size: 12px; }
   #filename, .sub .dot { display: none; }
+  #stats { flex: 0 1 auto; }
   .icon-btn { width: 44px; height: 44px; }
   #more-btn { display: inline-flex; }
   .more {
@@ -674,7 +748,8 @@ dialog textarea:focus { border: 2px solid var(--accent); padding: 9px 11px; }
   .fab { height: 40px; padding: 0 16px 0 12px; border-radius: 20px; background: var(--accent); color: var(--on-accent); font-weight: 500; }
   .fab:hover { background: var(--accent); }
   .fab span { display: inline; }
-  .card textarea { font-size: 16px; }
+  .card textarea, .q-input { font-size: 16px; }
+  .q { padding: 12px 12px 10px; }
   .card .tools button { width: 40px; height: 40px; }
   .card .buttons .btn { height: 40px; }
   dialog { margin: 16px auto auto; padding: 20px; border-radius: 20px; }

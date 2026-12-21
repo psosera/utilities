@@ -1,7 +1,10 @@
 // Page wiring: loads the plan, manages comment threads (a margin rail on wide
-// screens, a bottom sheet on phones), and sends the decision to the CLI.
+// screens, a bottom sheet on phones) and the agent's questions, and sends the
+// decision to the CLI.
 
 import { Editor } from './editor.js';
+import { inline } from './markdown.js';
+import { isAnswered, missingRequired } from './questions.js';
 
 const $ = (id) => document.getElementById(id);
 const token = new URLSearchParams(location.search).get('token') || '';
@@ -41,6 +44,11 @@ let listOpen = false; // phones: the sheet lists every comment
 let fabSel = null;
 let submitted = false;
 let message = '';
+// The agent's questions and the reviewer's answers ({id: {value, other}}).
+let questions = [];
+let answers = {};
+let answersTouched = false;
+const qEls = new Map();
 
 // ---------------------------------------------------------------- startup
 
@@ -69,6 +77,8 @@ async function init() {
     onChangeClick: showChangePop,
   });
   message = draft?.message || '';
+  questions = doc.questions || [];
+  answers = structuredClone(draft?.answers ?? doc.answers ?? {});
   const prior = new Map((doc.threads || []).map((t) => [t.id, t.messages.length]));
   for (const t of draft?.threads ?? doc.threads ?? []) {
     threads.push({ id: t.id, quote: t.quote, status: t.status, messages: t.messages.map((m) => ({ ...m })), prior: prior.get(t.id) || 0 });
@@ -77,6 +87,7 @@ async function init() {
   }
   editor.render();
   renderCards();
+  renderQuestions();
   updateStats();
   wireUi();
   trackViewport();
@@ -118,6 +129,26 @@ function updateStats() {
   $('stats').textContent = m ? `${edits} · ${m} comment${m === 1 ? '' : 's'}` : edits;
   $('comment-count').textContent = m;
   $('comment-count').hidden = !m;
+  const left = missingRequired(questions, answers).length;
+  $('q-stat').hidden = !questions.length;
+  if (questions.length) {
+    const done = questions.filter((q) => isAnswered(q, answers[q.id])).length;
+    $('q-jump').textContent = left ? `${left} question${left === 1 ? '' : 's'} to answer`
+      : done === questions.length ? 'Questions answered' : `${done} of ${questions.length} questions answered`;
+    $('q-jump').classList.toggle('todo', left > 0);
+  }
+  updateAccept(left);
+}
+
+// Accept looks disabled while required questions are unanswered; pressing it
+// then shows which ones.
+let acceptTitle = null;
+function updateAccept(left) {
+  const b = $('accept');
+  acceptTitle ??= b.title;
+  b.classList.toggle('blocked', left > 0);
+  b.setAttribute('aria-disabled', String(left > 0));
+  b.title = left ? `Answer the required question${left === 1 ? '' : 's'} to accept the plan` : acceptTitle;
 }
 
 // ----------------------------------------------------------------- threads
@@ -363,6 +394,149 @@ function commitForms() {
   }
 }
 
+// --------------------------------------------------------------- questions
+
+// The agent's questions are a form below the plan: radio buttons (or
+// checkboxes, with multiSelect) for options, a text box otherwise.
+function renderQuestions() {
+  $('questions').hidden = !questions.length;
+  document.body.classList.toggle('has-q', questions.length > 0);
+  $('questions-intro').textContent = questions.some((q) => q.required)
+    ? 'The agent needs your answers to these. You can accept the plan once every required question is answered.'
+    : 'The agent would like your answers to these. They are optional.';
+  questions.forEach((q, i) => {
+    const el = document.createElement('div');
+    el.className = 'q';
+    el.innerHTML = questionHtml(q, `q${i}`);
+    fillQuestion(q, el);
+    wireQuestion(q, el);
+    $('q-list').appendChild(el);
+    qEls.set(q.id, el);
+    refreshQuestion(q);
+  });
+}
+
+function questionHtml(q, n) {
+  const req = q.required ? ' aria-required="true"' : '';
+  const placeholder = esc(q.placeholder || 'Your answer');
+  let html = `<div class="q-head"><div class="q-title" id="${n}-t">${inlineHtml(q.question)}</div><span class="q-tag"></span></div>`;
+  if (q.description) html += `<div class="q-desc">${inlineHtml(q.description)}</div>`;
+  const need = q.type === 'text' ? 'Write an answer' : q.multiSelect ? 'Choose at least one option' : 'Choose an option';
+  const msg = `<div class="q-msg">${need} to accept the plan.</div>`;
+  if (q.type === 'text') {
+    return html + `<textarea class="q-input" rows="1" aria-labelledby="${n}-t"${req} placeholder="${placeholder}"></textarea>${msg}`;
+  }
+  const type = q.multiSelect ? 'checkbox' : 'radio';
+  const opt = (value, body) => `<label class="opt"><input type="${type}" name="${n}" value="${value}"><span class="opt-text">${body}</span></label>`;
+  const group = q.multiSelect ? 'role="group"' : `role="radiogroup"${req}`;
+  html += `<div class="q-opts" ${group} aria-labelledby="${n}-t">`;
+  q.options.forEach((o, k) => {
+    html += opt(k, `<span class="opt-label">${inlineHtml(o.label)}</span>` +
+      (o.recommended ? '<span class="q-rec">Recommended</span>' : '') +
+      (o.description ? `<span class="opt-desc">${inlineHtml(o.description)}</span>` : ''));
+  });
+  if (q.other) {
+    html += opt('other', '<span class="opt-label">Other</span>') +
+      `<input class="q-input other-text" type="text" aria-label="Other answer" placeholder="${placeholder}">`;
+  }
+  html += '</div>';
+  return html + `<div class="q-foot">${msg}${q.multiSelect ? '' : '<button class="btn text q-clear">Clear selection</button>'}</div>`;
+}
+
+// Inline Markdown (code, emphasis, links) in the agent's text, syntax hidden.
+function inlineHtml(text) {
+  const marks = [];
+  inline(text, 0, text.length, marks);
+  const pts = [...new Set([0, text.length, ...marks.flatMap((m) => [m.s, m.e])])].sort((a, b) => a - b);
+  let html = '';
+  for (let k = 0; k + 1 < pts.length; k++) {
+    const cls = marks.filter((m) => m.s <= pts[k] && m.e >= pts[k + 1]).map((m) => m.c);
+    if (cls.some((c) => c.startsWith('mk'))) continue;
+    const t = esc(text.slice(pts[k], pts[k + 1]));
+    html += cls.length ? `<span class="${cls.join(' ')}">${t}</span>` : t;
+  }
+  return html;
+}
+
+function fillQuestion(q, el) {
+  const a = answers[q.id];
+  if (q.type === 'text') {
+    el.querySelector('textarea').value = a?.value ?? '';
+    return;
+  }
+  const picked = Array.isArray(a?.value) ? a.value : [a?.value];
+  for (const input of el.querySelectorAll('.opt input')) {
+    input.checked = input.value === 'other' ? typeof a?.other === 'string' : picked.includes(q.options[+input.value].label);
+  }
+  const other = el.querySelector('.other-text');
+  if (other) other.value = a?.other ?? '';
+}
+
+// The inputs are the source of truth; this reads them back into an answer.
+function readQuestion(q, el) {
+  if (q.type === 'text') return { value: el.querySelector('textarea').value };
+  const picked = [...el.querySelectorAll('.opt input:checked')].map((i) => i.value);
+  const labels = picked.filter((v) => v !== 'other').map((v) => q.options[+v].label);
+  const a = { value: q.multiSelect ? labels : labels[0] ?? null };
+  if (picked.includes('other')) a.other = el.querySelector('.other-text').value;
+  return a;
+}
+
+function wireQuestion(q, el) {
+  const update = () => {
+    answers[q.id] = readQuestion(q, el);
+    answersTouched = true;
+    refreshQuestion(q);
+    updateStats();
+    scheduleSave();
+  };
+  const otherBox = el.querySelector('input[value="other"]');
+  el.addEventListener('change', (e) => {
+    if (e.target === otherBox && otherBox.checked) el.querySelector('.other-text').focus();
+    update();
+  });
+  el.addEventListener('input', (e) => {
+    if (e.target.matches('textarea')) fitHeight(e.target);
+    // Typing an answer of their own picks "Other".
+    if (e.target.matches('.other-text')) otherBox.checked = true;
+    update();
+  });
+  el.querySelector('.q-clear')?.addEventListener('click', () => {
+    for (const input of el.querySelectorAll('.opt input')) input.checked = false;
+    update();
+  });
+  const ta = el.querySelector('textarea');
+  if (ta) requestAnimationFrame(() => fitHeight(ta));
+}
+
+function fitHeight(ta) {
+  ta.style.height = 'auto';
+  ta.style.height = ta.scrollHeight + 2 + 'px';
+}
+
+function refreshQuestion(q) {
+  const el = qEls.get(q.id);
+  const done = isAnswered(q, answers[q.id]);
+  el.classList.toggle('answered', done);
+  if (done) el.classList.remove('missing');
+  const tag = el.querySelector('.q-tag');
+  tag.textContent = done ? 'Answered' : q.required ? 'Required' : 'Optional';
+  tag.className = 'q-tag' + (done ? ' done' : q.required ? ' req' : '');
+  const clear = el.querySelector('.q-clear');
+  if (clear) clear.hidden = !el.querySelector('.opt input:checked');
+}
+
+// Scroll to the first required question without an answer (or the first
+// question). With `flag`, mark every unanswered required question.
+function revealQuestions(flag = false) {
+  const missing = missingRequired(questions, answers);
+  if (flag) for (const id of missing) qEls.get(id).classList.add('missing');
+  const el = qEls.get(missing[0] ?? questions[0]?.id);
+  if (!el) return;
+  el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  if (flag) el.querySelector('input, textarea').focus({ preventScroll: true });
+}
+
 // Phones show the active comment (or, from the comments button, all of them)
 // in a sheet docked above the bottom bar or the on-screen keyboard.
 function updateSheet() {
@@ -538,7 +712,7 @@ function scheduleSave() {
   clearTimeout(saveTimer);
   saveTimer = setTimeout(() => {
     if (submitted) return;
-    api('api/draft', { text: editor.text, threads: serialize(), message }).catch(() => {});
+    api('api/draft', { text: editor.text, threads: serialize(), message, answers }).catch(() => {});
   }, 400);
 }
 
@@ -553,11 +727,12 @@ function serialize() {
 
 async function submit(status, msg = '') {
   if (submitted) return;
+  if (status === 'accepted' && missingRequired(questions, answers).length) return revealQuestions(true);
   commitForms();
   const buttons = [$('accept'), $('request')];
   buttons.forEach((b) => { b.disabled = true; });
   try {
-    await api('api/submit', { status, text: editor.text, threads: serialize(), message: msg });
+    await api('api/submit', { status, text: editor.text, threads: serialize(), message: msg, answers });
   } catch (e) {
     buttons.forEach((b) => { b.disabled = false; });
     showBanner(`Could not send your review: ${e.message}`);
@@ -565,6 +740,7 @@ async function submit(status, msg = '') {
   }
   submitted = true;
   editor.setReadOnly(true);
+  for (const el of $('questions').querySelectorAll('input, textarea, button')) el.disabled = true;
   listOpen = false;
   updateSheet();
   hideToast();
@@ -626,6 +802,7 @@ function wireUi() {
     updateSheet();
   });
   $('sheet-close').addEventListener('click', closeSheet);
+  $('q-jump').addEventListener('click', () => revealQuestions());
   keepFocus($('toast-action'));
   keepFocus($('revert-one'));
   $('revert-one').addEventListener('click', () => {
@@ -671,7 +848,7 @@ function wireUi() {
   window.addEventListener('beforeunload', (e) => {
     if (submitted) return;
     const unsent = threads.some((t) => t.messages.length > t.prior || (t.pending || '').trim() || (t.reply || '').trim());
-    if (editor.modified || unsent) {
+    if (editor.modified || unsent || answersTouched) {
       e.preventDefault();
       e.returnValue = '';
     }

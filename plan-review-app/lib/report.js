@@ -2,6 +2,7 @@
 
 import { unifiedDiff } from '../public/diff.js';
 import { lineOf, idNum } from './threads.js';
+import { finalAnswer, isAnswered } from '../public/questions.js';
 
 export const EXIT = { accepted: 0, error: 1, changes_requested: 2, cancelled: 3 };
 
@@ -17,10 +18,12 @@ export const EXIT = { accepted: 0, error: 1, changes_requested: 2, cancelled: 3 
  * @param {string} r.name        display name of the file
  * @param {number} [r.round]     review round (1 for the first review of a plan)
  * @param {string} [r.threadsFile] review file the threads were saved to
+ * @param {Array}  [r.questions] the agent's questions (normalized)
+ * @param {object} [r.answers]   the reviewer's answers: {id: {value, other}}
  */
 export function buildReport({
   status, reason, original, text, threads = [], message, file, name,
-  written = false, round = 1, threadsFile = null,
+  written = false, round = 1, threadsFile = null, questions = [], answers = {},
 }) {
   const modified = text !== original;
   const out = threads
@@ -52,6 +55,13 @@ export function buildReport({
     ...(written ? { written: true } : {}),
     ...(threadsFile ? { threadsFile } : {}),
     message: message?.trim() || null,
+    answers: questions.map((q) => ({
+      id: q.id,
+      question: q.question,
+      required: q.required,
+      answered: isAnswered(q, answers[q.id]),
+      ...finalAnswer(q, answers[q.id]),
+    })),
     threads: out,
     diff: modified ? unifiedDiff(original, text, { fromFile: `a/${name}`, toFile: `b/${name}` }) : '',
     annotated: open.length ? annotate(text, open) : '',
@@ -106,19 +116,26 @@ export function formatText(report) {
   const open = report.threads.filter((t) => t.status === 'open');
   const waiting = open.filter((t) => t.needsResponse);
   const resolved = report.threads.filter((t) => t.status === 'resolved');
+  const answers = report.answers || [];
+  const answered = answers.filter((a) => a.answered);
+  const unanswered = answers.filter((a) => a.required && !a.answered);
   const reason = report.reason ? ` (${report.reason})` : '';
   out.push(`STATUS: ${report.status}${reason}`);
-  out.push(VERDICT[report.status] + (report.status === 'accepted' && open.length ? ' Follow the open comments as you implement it.' : ''));
+  const follow = [answered.length && 'the answers to your questions', open.length && 'the open comments'].filter(Boolean);
+  out.push(VERDICT[report.status] + (report.status === 'accepted' && follow.length ? ` Follow ${follow.join(' and ')} as you implement it.` : ''));
   const ids = (list) => (list.length ? ` (${list.map((t) => t.id).join(', ')})` : '');
   out.push(`Review round ${report.round}. Edits: ${report.modified ? 'yes' : 'none'}. ` +
     `Open comments: ${open.length}, needing your response: ${waiting.length}${ids(waiting)}. ` +
-    `Resolved: ${resolved.length}${ids(resolved)}.`);
+    `Resolved: ${resolved.length}${ids(resolved)}.` +
+    (answers.length ? ` Questions answered: ${answered.length} of ${answers.length}.` : '') +
+    (unanswered.length ? ` Required but unanswered: ${unanswered.map((a) => a.id).join(', ')}.` : ''));
   if (report.written) out.push(`The edited plan was saved to ${report.file}.`);
   if (report.threadsFile) {
-    out.push(`Comment threads were saved to ${report.threadsFile}.` + (waiting.length
+    out.push(`Comment threads${answers.length ? ' and answers' : ''} were saved to ${report.threadsFile}.` + (waiting.length
       ? ' To reply, write a JSON file mapping comment ids to replies (e.g. {"C1": "Done: ..."}) and pass it with --replies on the next review.'
       : ''));
   }
+  if (answers.length) out.push('', 'ANSWERS TO YOUR QUESTIONS:', ...answers.flatMap(formatAnswer));
   if (report.message) out.push('', 'MESSAGE FROM REVIEWER:', report.message);
   if (report.modified) out.push('', 'CHANGES (unified diff against the original):', report.diff.trimEnd());
   if (report.annotated) {
@@ -127,4 +144,16 @@ export function formatText(report) {
   }
   if (report.modified && !report.written) out.push('', 'EDITED PLAN:', report.plan);
   return out.join('\n') + '\n';
+}
+
+// "[id] question" followed by one "->" line per chosen option or typed answer.
+function formatAnswer(a) {
+  const picked = Array.isArray(a.value) ? a.value : a.value === null ? [] : [a.value];
+  const items = [...picked, ...(a.other ? [`Other: ${a.other}`] : [])];
+  const lines = [`[${a.id}] ${a.question}${a.required ? '' : ' (optional)'}`];
+  for (const item of items.length ? items : ['(no answer)']) {
+    const [first, ...rest] = item.split('\n');
+    lines.push(`    -> ${first}`, ...rest.map((r) => `       ${r}`));
+  }
+  return lines;
 }

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { mapRange } from '../public/editor.js';
 import { analyze, listPrefix } from '../public/markdown.js';
 import { buildReport, formatText } from '../lib/report.js';
+import { normalizeQuestions } from '../public/questions.js';
 
 test('comment anchors follow edits', () => {
   // anchor [10, 20)
@@ -64,4 +65,43 @@ test('report attaches threads to the edited text and annotates the plan', () => 
   assert.match(txt, /needing your response: 1 \(C3\)/);
   assert.match(txt, /Resolved: 1 \(C2\)/);
   assert.match(txt, /EDITED PLAN:/); // not written to a file
+});
+
+test('report includes the answers to the agent\'s questions', () => {
+  const { questions } = normalizeQuestions([
+    { id: 'store', question: 'Where?', options: ['Redis', 'Memcached'], other: true },
+    { id: 'tiers', question: 'Which tiers?', options: ['Free', 'Pro'], multiSelect: true },
+    { id: 'notify', question: 'Who to tell?' },
+    { id: 'flag', question: 'Flag name', required: false },
+  ]);
+  const r = buildReport({
+    status: 'accepted', original: 'x\n', text: 'x\n', file: null, name: 'plan.md', questions,
+    answers: { store: { value: null, other: ' DynamoDB ' }, tiers: { value: ['Free', 'Pro'] }, notify: { value: '#api\nsupport\n' } },
+  });
+  assert.deepEqual(r.answers, [
+    { id: 'store', question: 'Where?', required: true, answered: true, value: null, other: 'DynamoDB' },
+    { id: 'tiers', question: 'Which tiers?', required: true, answered: true, value: ['Free', 'Pro'] },
+    { id: 'notify', question: 'Who to tell?', required: true, answered: true, value: '#api\nsupport' },
+    { id: 'flag', question: 'Flag name', required: false, answered: false, value: null },
+  ]);
+  const txt = formatText(r);
+  assert.match(txt, /Follow the answers to your questions as you implement it\./);
+  assert.match(txt, /Questions answered: 3 of 4\./);
+  assert.ok(txt.includes([
+    'ANSWERS TO YOUR QUESTIONS:',
+    '[store] Where?',
+    '    -> Other: DynamoDB',
+    '[tiers] Which tiers?',
+    '    -> Free',
+    '    -> Pro',
+    '[notify] Who to tell?',
+    '    -> #api',
+    '       support',
+    '[flag] Flag name (optional)',
+    '    -> (no answer)',
+  ].join('\n')));
+  // No questions: no answers section.
+  const plain = buildReport({ status: 'accepted', original: 'x', text: 'x', file: null, name: 'plan.md' });
+  assert.deepEqual(plain.answers, []);
+  assert.doesNotMatch(formatText(plain), /ANSWERS|Questions answered/);
 });

@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import os from 'node:os';
+import { sanitizeAnswers, missingRequired } from '../public/questions.js';
 
 const TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -29,6 +30,7 @@ const isWildcard = (host) => host === '0.0.0.0' || host === '::';
  * @returns {Promise<{url: string, close: () => void, draft: () => object}>}
  */
 export function startServer({ doc, publicDir, host = '127.0.0.1', port = 0, publicUrl = null, graceMs = 5000, onFinish }) {
+  doc = { questions: [], answers: {}, ...doc };
   const token = crypto.randomBytes(18).toString('base64url');
   const remote = !isLoopback(host) || !!publicUrl;
   const pub = publicUrl ? new URL(publicUrl) : null;
@@ -160,6 +162,10 @@ export function startServer({ doc, publicDir, host = '127.0.0.1', port = 0, publ
         const body = await readJson(req);
         if (!['accepted', 'changes_requested'].includes(body.status)) return send(res, 400, { error: 'Bad status' });
         const result = { status: body.status, ...sanitize(body) };
+        // The page blocks Accept too; this keeps a plan with unanswered
+        // required questions from being accepted by any other route.
+        const missing = body.status === 'accepted' ? missingRequired(doc.questions, result.answers) : [];
+        if (missing.length) return send(res, 400, { error: `Answer the required questions first (${missing.join(', ')})` });
         res.on('finish', () => finish(result));
         return send(res, 200, { ok: true });
       }
@@ -201,9 +207,10 @@ export function startServer({ doc, publicDir, host = '127.0.0.1', port = 0, publ
     text: typeof body.text === 'string' ? body.text : doc.original,
     message: typeof body.message === 'string' ? body.message : '',
     threads: sanitizeThreads(body.threads),
+    answers: sanitizeAnswers(doc.questions, body.answers),
   });
 
-  const draftState = () => (draft ? { ...draft } : { text: doc.original, threads: doc.threads, message: '' });
+  const draftState = () => (draft ? { ...draft } : { text: doc.original, threads: doc.threads, message: '', answers: doc.answers });
 
   return new Promise((resolve, reject) => {
     server.on('error', reject);

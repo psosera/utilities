@@ -43,11 +43,12 @@ test('review file round-trips and refreshes quotes from the final text', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'plan-review-'));
   const file = path.join(dir, 'plan.md.review.json');
   try {
-    assert.deepEqual(loadReviewFile(file), { rounds: 0, threads: [] });
+    assert.deepEqual(loadReviewFile(file), { rounds: 0, threads: [], answers: {} });
     const text = 'alpha\nbeta gamma\n';
     saveReviewFile(file, {
       name: 'plan.md', rounds: 1, text,
       threads: [{ id: 'C1', status: 'open', start: 6, end: 10, quote: 'old', messages: [{ author: 'reviewer', round: 1, text: 'hm', created: 0 }] }],
+      answers: { store: { question: 'Where?', value: null, other: 'DynamoDB' }, tiers: { question: 'Which?', value: ['Pro'] } },
     });
     const loaded = loadReviewFile(file);
     assert.equal(loaded.rounds, 1);
@@ -55,6 +56,10 @@ test('review file round-trips and refreshes quotes from the final text', () => {
       id: 'C1', status: 'open', quote: 'beta', line: 2,
       context: { before: 'alpha\n', after: ' gamma\n' },
       messages: [{ author: 'reviewer', round: 1, text: 'hm', created: 0 }],
+    });
+    assert.deepEqual(loaded.answers, {
+      store: { question: 'Where?', value: null, other: 'DynamoDB' },
+      tiers: { question: 'Which?', value: ['Pro'] },
     });
     fs.writeFileSync(file, '{"nope": true}');
     assert.throws(() => loadReviewFile(file), /not a plan-review file/);

@@ -16,7 +16,7 @@
     <img src="icon.svg" alt="" width="24" height="31">
     <div class="titles">
       <h1 id="title">Plan review</h1>
-      <div class="sub"><span id="filename"></span><span class="dot">·</span><span id="stats">No edits</span></div>
+      <div class="sub"><span id="filename"></span><span class="dot">·</span><span id="stats">No edits</span><span id="q-stat" hidden><span class="sep">·</span><button id="q-jump" class="q-jump" title="Go to the questions"></button></span></div>
     </div>
   </div>
   <div class="tools">
@@ -53,6 +53,11 @@
   <div class="canvas">
     <article class="page">
       <div id="doc" class="doc" aria-label="Plan"></div>
+      <section id="questions" class="questions" aria-labelledby="questions-title" hidden>
+        <h2 id="questions-title">Questions for you</h2>
+        <p id="questions-intro" class="q-intro"></p>
+        <div id="q-list"></div>
+      </section>
     </article>
     <aside id="rail" class="rail" aria-label="Comments"></aside>
   </div>

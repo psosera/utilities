@@ -10,12 +10,14 @@ import { fileURLToPath } from 'node:url';
 import { startServer, isLoopback } from '../lib/server.js';
 import { buildReport, formatText, EXIT } from '../lib/report.js';
 import { reviewFileFor, loadReviewFile, saveReviewFile, applyReplies, anchorThread, idNum } from '../lib/threads.js';
+import { normalizeQuestions, sanitizeAnswers, isAnswered, finalAnswer } from '../public/questions.js';
 
 const HELP = `Usage: plan-review [options] <file.md | ->
 
 Opens the Markdown file in a browser for review. The reviewer can edit the
-text (changes are shown as tracked suggestions) and leave inline comments,
-then Accept or Request changes. The result is printed to stdout.
+text (changes are shown as tracked suggestions), leave inline comments and
+answer the agent's questions, then Accept or Request changes. The result is
+printed to stdout.
 
 Options:
   -t, --title <text>      Title shown in the header (default: file name)
@@ -26,9 +28,13 @@ Options:
   -r, --replies <file>    Answer open comment threads before the review opens:
                           a JSON object mapping ids to replies, e.g.
                           {"C1": "Switched to memcached."}
-      --review-file <f>   Where comment threads are kept between rounds
-                          (default: <file>.review.json next to the plan)
-      --no-review-file    Don't load or save comment threads
+      --questions <file>  Questions for the reviewer to answer, shown below the
+                          plan as a form (JSON; see "Questions" below). The
+                          plan can't be accepted until the required ones are
+                          answered
+      --review-file <f>   Where comment threads and answers are kept between
+                          rounds (default: <file>.review.json next to the plan)
+      --no-review-file    Don't load or save comment threads and answers
       --no-open           Do not open a browser; just print the URL to stderr
       --timeout <sec>     Cancel the review after this many seconds
   -h, --help              Show this help
@@ -59,11 +65,27 @@ review file, and the next review of the same plan shows them again, re-attached
 to their text, with any --replies from the agent. The reviewer can reply to or
 resolve them. The plan file itself never contains comment markup.
 
+Questions: a JSON array (or {"questions": [...]}) of
+  {"id": "store",                     optional; default Q1, Q2, ...
+   "question": "Where should the buckets live?",
+   "description": "...",              optional help text
+   "options": ["Redis", {"label": "Memcached", "description": "...",
+               "recommended": true}], omit for a free-text answer
+   "multiSelect": false,              allow picking several options
+   "other": false,                    add an "Other" choice with a text box
+   "required": true,                  default true
+   "placeholder": "..."}              hint inside the text box
+Answers are saved in the review file, and a later round that asks a question
+with the same id starts with the earlier answer filled in.
+
 The JSON result has: status, reason (when cancelled), file, round, modified,
-written, threadsFile, message, threads [{id, status, line, endLine, quote,
-anchorDeleted?, needsResponse, messages: [{author, round, text}]}], diff
-(unified diff against the original), annotated (the plan with line numbers and
-each open thread under the line it refers to) and plan (the full edited text).
+written, threadsFile, message, answers [{id, question, required, answered,
+value, other?}] (value is the chosen label, a list of labels with multiSelect,
+or the typed text; null when unanswered), threads [{id, status, line,
+endLine, quote, anchorDeleted?, needsResponse, messages: [{author, round,
+text}]}], diff (unified diff against the original), annotated (the plan with
+line numbers and each open thread under the line it refers to) and plan (the
+full edited text).
 `;
 
 function die(msg) {
@@ -81,6 +103,7 @@ function parse() {
         output: { type: 'string', short: 'o' },
         write: { type: 'boolean', short: 'w', default: false },
         replies: { type: 'string', short: 'r' },
+        questions: { type: 'string' },
         'review-file': { type: 'string' },
         'no-review-file': { type: 'boolean', default: false },
         'no-open': { type: 'boolean', default: false },
@@ -173,6 +196,21 @@ async function main() {
     }
     for (const w of applyReplies(saved.threads, replies, round)) process.stderr.write(`plan-review: ${w}\n`);
   }
+  let questions = [];
+  if (opt.questions) {
+    let raw;
+    try { raw = JSON.parse(fs.readFileSync(opt.questions, 'utf8')); }
+    catch (e) { die(`cannot read questions from ${opt.questions}: ${e.message}`); }
+    try {
+      const r = normalizeQuestions(raw);
+      questions = r.questions;
+      for (const w of r.warnings) process.stderr.write(`plan-review: ${w}\n`);
+    } catch (e) {
+      die(`invalid questions in ${opt.questions}: ${e.message}`);
+    }
+  }
+  // Questions answered in an earlier round start with that answer.
+  const answers = sanitizeAnswers(questions, saved.answers);
   const openThreads = saved.threads
     .filter((t) => t.status === 'open')
     .map((t) => ({ id: t.id, quote: t.quote, status: t.status, messages: t.messages, ...anchorThread(t, original) }));
@@ -194,16 +232,27 @@ async function main() {
         process.stderr.write(`plan-review: could not write ${file}: ${e.message}\n`);
       }
     }
+    // Answers to this round's questions replace earlier ones; answers to
+    // questions that weren't asked again are kept.
+    const savedAnswers = { ...saved.answers };
+    for (const q of questions) {
+      const a = result.answers?.[q.id];
+      if (isAnswered(q, a)) savedAnswers[q.id] = { question: q.question, ...finalAnswer(q, a) };
+      else delete savedAnswers[q.id];
+    }
     let threadsFile = null;
-    if (reviewFile && result.status !== 'cancelled' && (result.threads.length || fs.existsSync(reviewFile))) {
+    const hasContent = result.threads.length || Object.keys(savedAnswers).length;
+    if (reviewFile && result.status !== 'cancelled' && (hasContent || fs.existsSync(reviewFile))) {
       try {
-        saveReviewFile(reviewFile, { name, rounds: round, threads: [...resolvedThreads, ...result.threads], text: result.text });
+        saveReviewFile(reviewFile, {
+          name, rounds: round, threads: [...resolvedThreads, ...result.threads], text: result.text, answers: savedAnswers,
+        });
         threadsFile = reviewFile;
       } catch (e) {
         process.stderr.write(`plan-review: could not write ${reviewFile}: ${e.message}\n`);
       }
     }
-    const report = buildReport({ ...result, original, file, name, written, round, threadsFile });
+    const report = buildReport({ ...result, original, file, name, written, round, threadsFile, questions });
     const json = JSON.stringify(report, null, 2) + '\n';
     if (opt.output) {
       try { fs.writeFileSync(opt.output, json); }
@@ -217,7 +266,7 @@ async function main() {
   const publicDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'public');
   try {
     session = await startServer({
-      doc: { title: opt.title || name, name, path: file, original, round, nextId, threads: openThreads },
+      doc: { title: opt.title || name, name, path: file, original, round, nextId, threads: openThreads, questions, answers },
       publicDir,
       host: opt.host,
       port,

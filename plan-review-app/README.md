@@ -3,14 +3,17 @@
 A small Google Docs-style web app for reviewing Markdown plans. An AI agent
 launches it when it needs a human to look at a plan. The reviewer edits the plan
 (edits show up as tracked changes against the original), leaves inline
-comments, and clicks **Accept** or **Request changes**. The browser tab closes,
-the process exits, and the result goes to stdout with a matching exit code.
+comments, answers any questions the agent asked, and clicks **Accept** or
+**Request changes**. The browser tab closes, the process exits, and the result
+goes to stdout with a matching exit code.
 
 It has no dependencies. It needs Node.js ≥ 18.3 and a browser, and the whole
 app is about 130 KB of plain JS, CSS and HTML.
 
 ```sh
 plan-review plan-review-app/examples/sample-plan.md   # from the utilities folder
+plan-review --questions plan-review-app/examples/sample-questions.json \
+  plan-review-app/examples/sample-plan.md             # with questions to answer
 ```
 
 ### Putting it on your PATH
@@ -39,9 +42,10 @@ plan-review [options] <file.md | ->
   -o, --output <file>     Also write the JSON result to this file
   -w, --write             Save the edited plan back to the input file
   -r, --replies <file>    The agent's answers to open comments: {"C1": "..."}
-      --review-file <f>   Where comment threads are kept between rounds
-                          (default: <file>.review.json next to the plan)
-      --no-review-file    Don't load or save comment threads
+      --questions <file>  Questions for the reviewer (see "Questions" below)
+      --review-file <f>   Where comment threads and answers are kept between
+                          rounds (default: <file>.review.json next to the plan)
+      --no-review-file    Don't load or save comment threads and answers
       --no-open           Don't open a browser; just print the URL to stderr
       --timeout <sec>     Cancel the review after this many seconds
 
@@ -61,7 +65,7 @@ stderr, so stdout carries only the result. Set `PLAN_REVIEW_BROWSER` (or
 
 | Code | Status              | Meaning                                                            |
 |------|---------------------|--------------------------------------------------------------------|
-| 0    | `accepted`          | Plan approved, possibly with edits and comments to take into account |
+| 0    | `accepted`          | Plan approved, possibly with edits, comments and answers to take into account. Every required question was answered |
 | 2    | `changes_requested` | Revise the plan per the edits, comments and message, then ask again |
 | 3    | `cancelled`         | Tab closed, `--timeout` hit, or the process was interrupted        |
 | 1    | error               | Bad arguments, unreadable file, etc.                               |
@@ -77,6 +81,13 @@ stderr, so stdout carries only the result. Set `PLAN_REVIEW_BROWSER` (or
   "written": true,
   "threadsFile": "/abs/path/plan.md.review.json",
   "message": "Optional note from the reviewer (sent with Request changes)",
+  "answers": [
+    { "id": "store", "question": "Where should the token buckets live?",
+      "required": true, "answered": true, "value": "Redis" },
+    { "id": "tiers", "question": "Which tiers should be limited first?",
+      "required": true, "answered": true, "value": ["Free", "Pro"], "other": "Students" },
+    { "id": "flag", "question": "Feature flag name", "required": false, "answered": false, "value": null }
+  ],
   "threads": [
     {
       "id": "C1", "status": "open", "line": 12, "endLine": 12, "quote": "Redis",
@@ -94,6 +105,12 @@ stderr, so stdout carries only the result. Set `PLAN_REVIEW_BROWSER` (or
 }
 ```
 
+- `answers` has one entry per question passed with `--questions`, in order.
+  `value` is the chosen option's label, a list of labels for a `multiSelect`
+  question, or the typed text for a question without options; `null` (or
+  `[]`) when unanswered. `other` holds the reviewer's own answer when they
+  picked **Other**. An accepted plan always has every required question
+  answered.
 - Thread `line`/`endLine` refer to the **edited** plan. If the commented text
   was deleted, the thread gets `"anchorDeleted": true` and `quote` holds the
   text it was on.
@@ -115,7 +132,59 @@ stderr, so stdout carries only the result. Set `PLAN_REVIEW_BROWSER` (or
   includes whatever the reviewer had done so far. The page autosaves a draft
   to the server, so a reload doesn't lose work either.
 - `--format text` prints the same information as readable text, with the
-  annotated plan under PLAN WITH COMMENTS. This format is meant for LLMs.
+  answers under ANSWERS TO YOUR QUESTIONS and the annotated plan under PLAN
+  WITH COMMENTS. This format is meant for LLMs.
+
+### Questions
+
+When a plan needs decisions from the reviewer (which option to take, a name,
+who to notify), pass them with `--questions <file>` instead of writing them
+as an "Open questions" list in the plan. They appear below the plan as a
+form: radio buttons for a choice, checkboxes for a `multiSelect` choice, and
+a text box for a question without options. **Accept stays disabled until
+every required question is answered.** Pressing it anyway scrolls to the
+first unanswered question and marks each one that's missing. The server
+enforces this too. Request changes works at any time.
+
+The file is a JSON array of questions (or `{"questions": [...]}`). The
+shape follows Claude Code's AskUserQuestion tool:
+
+```json
+[
+  {
+    "id": "store",
+    "question": "Where should the token buckets live?",
+    "description": "Limits have to hold across all API pods.",
+    "options": [
+      { "label": "Redis", "description": "Already in our stack.", "recommended": true },
+      { "label": "In-process memory", "description": "Per-pod limits only." }
+    ],
+    "other": true
+  },
+  { "id": "tiers", "question": "Which tiers first?", "options": ["Free", "Pro", "Enterprise"], "multiSelect": true },
+  { "id": "flag", "question": "Feature flag name", "placeholder": "rate_limit_enabled", "required": false }
+]
+```
+
+| Field | Meaning |
+|-------|---------|
+| `question` | The text to ask (required). Inline Markdown such as `` `code` `` and `**bold**` renders. |
+| `id` | Stable id used in the result and across rounds. Letters, digits, `-`, `_`, `.`. Default `Q1`, `Q2`, ... by position |
+| `description` | Optional help text under the question |
+| `options` | Strings, or `{label, description?, recommended?}`. Omit for a free-text answer. `recommended` adds a badge. |
+| `multiSelect` | Checkboxes instead of radio buttons (at least one must be ticked when required) |
+| `other` | Adds an **Other** choice with a text box for the reviewer's own answer |
+| `required` | Default `true`. Optional questions are labelled as such and never block Accept |
+| `placeholder` | Hint text in the text box (or in Other's text box) |
+
+An unknown field is reported on stderr and ignored, and a malformed file
+fails with exit code 1 before the review opens.
+
+The answers are saved in the review file next to the plan, together with
+each question's text. Run the next round with a questions file that reuses
+the same ids, and those questions start out filled in with the earlier
+answers, so the reviewer only has to deal with what's new. Leave out the
+questions the revised plan has already settled.
 
 ### Comment threads across rounds
 
@@ -266,6 +335,9 @@ opening the keyboard.
 - `public/diff.js` is a Myers diff (linear-space bisection) with word-level
   cleanup for tracked changes, plus a unified diff for the report. The browser
   and the CLI share it.
+- `public/questions.js` validates the questions file and the answers. The
+  CLI, the server (which refuses an Accept with missing answers) and the
+  page all share it.
 - `public/markdown.js` is a line-oriented Markdown analyser. It only
   classifies ranges and never rewrites text, so the output is exactly what
   the reviewer typed.
