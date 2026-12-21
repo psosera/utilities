@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#f9fbfd" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#131314" media="(prefers-color-scheme: dark)">
+<title>Plan review</title>
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <img src="icon.svg" alt="" width="24" height="31">
+    <div class="titles">
+      <h1 id="title">Plan review</h1>
+      <div class="sub"><span id="filename"></span><span class="dot">·</span><span id="stats">No edits</span></div>
+    </div>
+  </div>
+  <div class="tools">
+    <button class="icon-btn" data-cmd="undo" title="Undo (⌘Z)" aria-label="Undo"><svg viewBox="0 0 24 24"><path d="M12.5 8c-2.65 0-5.05.99-6.9 2.6L2 7v9h9l-3.62-3.62c1.39-1.16 3.16-1.88 5.12-1.88 3.54 0 6.55 2.31 7.6 5.5l2.37-.78C21.08 11.03 17.15 8 12.5 8z"/></svg></button>
+    <button class="icon-btn" data-cmd="redo" title="Redo (⇧⌘Z)" aria-label="Redo"><svg viewBox="0 0 24 24"><path d="M18.4 10.6C16.55 8.99 14.15 8 11.5 8c-4.65 0-8.58 3.03-9.96 7.22L3.9 16c1.05-3.19 4.05-5.5 7.6-5.5 1.95 0 3.73.72 5.12 1.88L13 16h9V7l-3.6 3.6z"/></svg></button>
+    <button id="more-btn" class="icon-btn" aria-label="More options" aria-haspopup="true" aria-expanded="false" aria-controls="more"><svg viewBox="0 0 24 24"><path d="M12 8c1.1 0 2-.9 2-2s-.9-2-2-2-2 .9-2 2 .9 2 2 2zm0 2c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm0 6c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2z"/></svg></button>
+    <div id="more" class="more">
+      <label class="toggle" title="Show edits as tracked changes">
+        <input type="checkbox" id="show-changes" checked>
+        <span class="track"><span class="knob"></span></span>
+        <span>Show changes</span>
+      </label>
+      <button class="text-btn" data-cmd="revert-all" title="Discard all of your edits">
+        <svg viewBox="0 0 24 24"><path d="M13 3a9 9 0 0 0-9 9H1l3.89 3.89.07.14L9 12H6c0-3.87 3.13-7 7-7s7 3.13 7 7-3.13 7-7 7c-1.93 0-3.68-.79-4.94-2.06l-1.42 1.42A8.954 8.954 0 0 0 13 21a9 9 0 0 0 0-18z"/></svg>
+        <span>Revert all edits</span>
+      </button>
+    </div>
+  </div>
+</header>
+
+<div id="decide" class="decide">
+  <button id="comments-btn" class="icon-btn comments-btn" aria-label="Show all comments" aria-expanded="false">
+    <svg viewBox="0 0 24 24"><path d="M21.99 4c0-1.1-.89-2-1.99-2H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h14l4 4-.01-18zM18 14H6v-2h12v2zm0-3H6V9h12v2zm0-3H6V6h12v2z"/></svg>
+    <span id="comment-count" class="badge" hidden></span>
+  </button>
+  <button id="request" class="btn outline" title="Send your edits and comments back so the plan gets revised">Request changes</button>
+  <button id="accept" class="btn primary" title="Approve the plan (with your edits and comments)">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 16.17 4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"/></svg>
+    Accept
+  </button>
+</div>
+
+<main id="scroller">
+  <div class="canvas">
+    <article class="page">
+      <div id="doc" class="doc" aria-label="Plan"></div>
+    </article>
+    <aside id="rail" class="rail" aria-label="Comments"></aside>
+  </div>
+</main>
+
+<button id="add-comment" class="fab" title="Add comment (⌘⌥M)" aria-label="Add comment" hidden>
+  <svg viewBox="0 0 24 24"><path d="M22 4c0-1.1-.9-2-2-2H4c-1.1 0-1.99.9-1.99 2L2 16c0 1.1.9 2 2 2h14l4 4-.01-18zM17 11h-4v4h-2v-4H7V9h4V5h2v4h4v2z"/></svg>
+  <span>Comment</span>
+</button>
+
+<section id="sheet" class="sheet" aria-labelledby="sheet-title" hidden>
+  <div class="sheet-head">
+    <h2 id="sheet-title">Comments</h2>
+    <button id="sheet-close" class="icon-btn" aria-label="Close comments"><svg viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg></button>
+  </div>
+  <div id="sheet-cards"></div>
+  <p id="sheet-empty" class="sheet-empty" hidden>No comments yet. Select some text, then tap Comment.</p>
+</section>
+
+<div id="change-pop" class="change-pop" hidden>
+  <button id="revert-one"><svg viewBox="0 0 24 24"><path d="M13 3a9 9 0 0 0-9 9H1l3.89 3.89.07.14L9 12H6c0-3.87 3.13-7 7-7s7 3.13 7 7-3.13 7-7 7c-1.93 0-3.68-.79-4.94-2.06l-1.42 1.42A8.954 8.954 0 0 0 13 21a9 9 0 0 0 0-18z"/></svg>Revert this change</button>
+</div>
+
+<dialog id="dialog">
+  <form method="dialog">
+    <h2 id="dialog-title">Request changes</h2>
+    <p id="dialog-text"></p>
+    <textarea id="dialog-message" rows="4" placeholder="Optional message for the agent"></textarea>
+    <div class="dialog-actions">
+      <button value="cancel" class="btn text" formnovalidate>Cancel</button>
+      <button value="ok" id="dialog-ok" class="btn primary">Send</button>
+    </div>
+  </form>
+</dialog>
+
+<div id="banner" class="banner" role="status" hidden></div>
+
+<div id="toast" class="toast" role="status" hidden>
+  <span id="toast-text"></span>
+  <button id="toast-action" class="btn text"></button>
+</div>
+
+<div id="done" class="done-screen" hidden>
+  <div class="done-card">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 16.17 4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"/></svg>
+    <h2 id="done-title">Review sent</h2>
+    <p>The agent has your response. You can close this tab.</p>
+  </div>
+</div>
+
+<script type="module" src="app.js"></script>
+</body>
+</html>

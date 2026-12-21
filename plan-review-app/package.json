@@ -1,0 +1,21 @@
+{
+  "name": "plan-review",
+  "version": "0.1.0",
+  "description": "A tiny Google Docs-style web app for reviewing, editing and commenting on Markdown plans. Built to be launched by AI agents; results are returned on stdout.",
+  "type": "module",
+  "bin": {
+    "plan-review": "bin/plan-review.js"
+  },
+  "files": [
+    "bin",
+    "lib",
+    "public"
+  ],
+  "scripts": {
+    "test": "node --test test/*.test.js"
+  },
+  "engines": {
+    "node": ">=18.3"
+  },
+  "license": "MIT"
+}

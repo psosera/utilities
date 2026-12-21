@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# Runs plan-review (the app in plan-review-app/) with Node.js. Works from this
+# directory on PATH or through a symlink. Set PLAN_REVIEW_NODE to use a
+# specific node binary.
+set -eu
+
+# Find this script's real directory, following symlinks (macOS has no readlink -f
+# before 12.3, so resolve them by hand).
+src="${BASH_SOURCE[0]}"
+while [ -L "$src" ]; do
+  dir="$(CDPATH= cd -P -- "$(dirname -- "$src")" && pwd)"
+  src="$(readlink -- "$src")"
+  if [[ "$src" != /* ]]; then src="$dir/$src"; fi
+done
+dir="$(CDPATH= cd -P -- "$(dirname -- "$src")" && pwd)"
+
+node="${PLAN_REVIEW_NODE:-node}"
+if ! version="$("$node" --version 2>/dev/null)"; then
+  echo "plan-review: Node.js 18.3 or newer is required, but '$node' was not found." >&2
+  echo "plan-review: install Node.js, or set PLAN_REVIEW_NODE to the node binary to use." >&2
+  exit 1
+fi
+version="${version#v}"
+major="${version%%.*}"
+minor="${version#*.}"
+minor="${minor%%.*}"
+if [ "$major" -lt 18 ] || { [ "$major" -eq 18 ] && [ "$minor" -lt 3 ]; }; then
+  echo "plan-review: Node.js 18.3 or newer is required (found $version at $(command -v "$node"))." >&2
+  exit 1
+fi
+
+exec "$node" "$dir/plan-review-app/bin/plan-review.js" "$@"
